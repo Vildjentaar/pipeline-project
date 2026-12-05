@@ -1,0 +1,232 @@
+{
+  "manifest_version": 1,
+  "run_id": "fixtures/sample_run",
+  "run_dir": "tests/fixtures/sample_run",
+  "mode": "initial",
+  "status": "success",
+  "started_at": "2026-12-05T12:00:00Z",
+  "window": {
+    "since": "2026-11-28T12:00:00Z",
+    "until": "2026-12-05T12:00:00Z"
+  },
+  "config": {
+    "initial_window_days": 7,
+    "overlap_hours": 24,
+    "per_page": 100,
+    "detail_per_page": 300
+  },
+  "finished_at": "2026-12-05T16:10:50Z",
+  "totals": {
+    "repositories": 3,
+    "requests": 11,
+    "repo_metadata_files": 3,
+    "list_pages": 4,
+    "detail_pages": 4,
+    "commits": 3,
+    "stored_files": 11,
+    "stored_files_by_kind": {
+      "repo": 3,
+      "commits": 4,
+      "commit_detail": 4
+    },
+    "stored_bytes": 3379
+  },
+  "repositories": [
+    {
+      "repository": "fastapi/fastapi",
+      "owner": "fastapi",
+      "name": "fastapi",
+      "default_branch": "master",
+      "status": "success",
+      "error": null,
+      "window": {
+        "since": "2026-11-28T12:00:00Z",
+        "until": "2026-12-05T12:00:00Z"
+      },
+      "started_at": "2026-12-05T16:10:50Z",
+      "finished_at": "2026-12-05T16:10:50Z",
+      "requests": 6,
+      "list_pages": 2,
+      "commits_discovered": 2,
+      "duplicate_shas": 1,
+      "details_retrieved": 2,
+      "detail_pages": 3,
+      "response_bytes": 2293,
+      "stored": {
+        "repo_files": 1,
+        "list_pages": 2,
+        "list_records": 3,
+        "detail_files": 3,
+        "detail_commits": 2,
+        "total_files": 6,
+        "bytes": 2293
+      },
+      "reconciliation": {
+        "pagination_terminated": true,
+        "stored_repo_metadata_present": true,
+        "details_match_discovered": true,
+        "stored_list_pages_match": true,
+        "stored_list_records_match": true,
+        "stored_details_match": true,
+        "passed": true
+      }
+    },
+    {
+      "repository": "encode/httpx",
+      "owner": "encode",
+      "name": "httpx",
+      "default_branch": "master",
+      "status": "success",
+      "error": null,
+      "window": {
+        "since": "2026-11-28T12:00:00Z",
+        "until": "2026-12-05T12:00:00Z"
+      },
+      "started_at": "2026-12-05T16:10:50Z",
+      "finished_at": "2026-12-05T16:10:50Z",
+      "requests": 2,
+      "list_pages": 1,
+      "commits_discovered": 0,
+      "duplicate_shas": 0,
+      "details_retrieved": 0,
+      "detail_pages": 0,
+      "response_bytes": 121,
+      "stored": {
+        "repo_files": 1,
+        "list_pages": 1,
+        "list_records": 0,
+        "detail_files": 0,
+        "detail_commits": 0,
+        "total_files": 2,
+        "bytes": 121
+      },
+      "reconciliation": {
+        "pagination_terminated": true,
+        "stored_repo_metadata_present": true,
+        "details_match_discovered": true,
+        "stored_list_pages_match": true,
+        "stored_list_records_match": true,
+        "stored_details_match": true,
+        "passed": true
+      }
+    },
+    {
+      "repository": "astral-sh/ruff",
+      "owner": "astral-sh",
+      "name": "ruff",
+      "default_branch": "main",
+      "status": "success",
+      "error": null,
+      "window": {
+        "since": "2026-11-28T12:00:00Z",
+        "until": "2026-12-05T12:00:00Z"
+      },
+      "started_at": "2026-12-05T16:10:50Z",
+      "finished_at": "2026-12-05T16:10:50Z",
+      "requests": 3,
+      "list_pages": 1,
+      "commits_discovered": 1,
+      "duplicate_shas": 0,
+      "details_retrieved": 1,
+      "detail_pages": 1,
+      "response_bytes": 965,
+      "stored": {
+        "repo_files": 1,
+        "list_pages": 1,
+        "list_records": 1,
+        "detail_files": 1,
+        "detail_commits": 1,
+        "total_files": 3,
+        "bytes": 965
+      },
+      "reconciliation": {
+        "pagination_terminated": true,
+        "stored_repo_metadata_present": true,
+        "details_match_discovered": true,
+        "stored_list_pages_match": true,
+        "stored_list_records_match": true,
+        "stored_details_match": true,
+        "passed": true
+      }
+    }
+  ],
+  "files": [
+    {
+      "path": "fastapi/fastapi/repo.json",
+      "kind": "repo",
+      "repository": "fastapi/fastapi",
+      "bytes": 113,
+      "sha256": "5cb548160465409685f854e051c59c78217cf2667a797518b0ee8f0b7f103ea3"
+    },
+    {
+      "path": "fastapi/fastapi/commits/page_0001.json",
+      "kind": "commits",
+      "repository": "fastapi/fastapi",
+      "bytes": 106,
+      "sha256": "5747580af410ba862256a6f2979af869d55a7a1d190429cf2e93ca4d175b2194"
+    },
+    {
+      "path": "fastapi/fastapi/commits/page_0002.json",
+      "kind": "commits",
+      "repository": "fastapi/fastapi",
+      "bytes": 53,
+      "sha256": "b1c429f5dc7a70283bbb872d6fe782bfdd6a051dcd02487614f4b9918e8ba056"
+    },
+    {
+      "path": "fastapi/fastapi/commit_details/1111111111111111111111111111111111111111_p001.json",
+      "kind": "commit_detail",
+      "repository": "fastapi/fastapi",
+      "bytes": 697,
+      "sha256": "8f52f3954816cab56fa1eb854df4a9f05ca3be8a297d4cb5ff5441696618132b"
+    },
+    {
+      "path": "fastapi/fastapi/commit_details/1111111111111111111111111111111111111111_p002.json",
+      "kind": "commit_detail",
+      "repository": "fastapi/fastapi",
+      "bytes": 640,
+      "sha256": "5a1f9865a4d951b6756c2853a26a36fd6a1ba01f4f5adb9e6499fc3e8975de03"
+    },
+    {
+      "path": "fastapi/fastapi/commit_details/2222222222222222222222222222222222222222_p001.json",
+      "kind": "commit_detail",
+      "repository": "fastapi/fastapi",
+      "bytes": 684,
+      "sha256": "8bcd08d4db61cd6d14ffc4ecbde2dfc1618da1d4763119a093348d6e3c428486"
+    },
+    {
+      "path": "encode/httpx/repo.json",
+      "kind": "repo",
+      "repository": "encode/httpx",
+      "bytes": 119,
+      "sha256": "5880e4bd5413f1b3dbb9157c76e754b75d7cee820cd13b88987a53125204e6d3"
+    },
+    {
+      "path": "encode/httpx/commits/page_0001.json",
+      "kind": "commits",
+      "repository": "encode/httpx",
+      "bytes": 2,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "astral-sh/ruff/repo.json",
+      "kind": "repo",
+      "repository": "astral-sh/ruff",
+      "bytes": 108,
+      "sha256": "46b39fce9062b6e08557d6884cdb7dff2def1279dbb32cf863d7f83c7d84d52c"
+    },
+    {
+      "path": "astral-sh/ruff/commits/page_0001.json",
+      "kind": "commits",
+      "repository": "astral-sh/ruff",
+      "bytes": 53,
+      "sha256": "957f79651a300b849616fdedd54dce191c5dd517f69e5c2d181bb4f90a5f357e"
+    },
+    {
+      "path": "astral-sh/ruff/commit_details/3333333333333333333333333333333333333333_p001.json",
+      "kind": "commit_detail",
+      "repository": "astral-sh/ruff",
+      "bytes": 804,
+      "sha256": "152ecdca9a23ca42caf77afb98401b6bc4d1f58b2f7fc113fc0996dbff2abe5c"
+    }
+  ]
+}

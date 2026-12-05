@@ -1,0 +1,13 @@
+# Course planning materials (kept local, excluded from project repository)
+materials/
+
+# Defense-in-depth exclusions (also enforced inside project/.gitignore)
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.duckdb
+*.duckdb.wal
+.DS_Store
+Thumbs.db

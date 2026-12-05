@@ -1,0 +1,35 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Python environment and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Raw API responses (may contain patch text and contributor metadata — never commit)
+data/raw/*
+!data/raw/.gitkeep
+
+# Cleaned Parquet outputs and local DuckDB database files
+data/processed/*
+!data/processed/.gitkeep
+data/warehouse/*
+!data/warehouse/.gitkeep
+*.duckdb
+*.duckdb.wal
+
+# Runtime logs (may contain operational details — never commit)
+logs/*
+!logs/.gitkeep
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

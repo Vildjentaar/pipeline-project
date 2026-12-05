@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-and-validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: project
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: project/requirements.txt
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify configuration loads without credentials
+        run: python -m src.config
+
+      - name: Run unit test suite (pytest)
+        run: python -m pytest -v
+
+      - name: Run gated load, quality checks, and watermark commit on fixture dataset
+        run: |
+          set -euo pipefail
+          DB_PATH="${{ runner.temp }}/ci_warehouse.duckdb"
+          rm -f "$DB_PATH"
+
+          # 1. Load sanitized fixture dataset without advancing checkpoints yet
+          python -m src.load --run-dir tests/fixtures/sample_run --db "$DB_PATH" --no-commit-state
+
+          # 2. Run mandatory SQL + Python + raw reconciliation/privacy quality gate
+          python -m src.validate --run-dir tests/fixtures/sample_run --db "$DB_PATH"
+
+          # 3. Advance watermarks only after quality gate passes
+          python -m src.load --run-dir tests/fixtures/sample_run --db "$DB_PATH" --commit-state-only
+
+          # 4. Verify idempotent reload + re-validation against the same temporary DB
+          python -m src.load --run-dir tests/fixtures/sample_run --db "$DB_PATH" --no-commit-state
+          python -m src.validate --run-dir tests/fixtures/sample_run --db "$DB_PATH"

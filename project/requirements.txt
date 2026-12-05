@@ -1,0 +1,17 @@
+# Direct dependencies (pinned)
+duckdb==2.0.1
+pytest==8.3.4
+python-dotenv==1.0.1
+PyYAML==6.0.2
+requests==2.32.3
+tzdata==2026.6
+
+# Transitive dependencies (pinned for deterministic CI builds)
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6; sys_platform == "win32"
+idna==3.21
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+urllib3==2.8.0

@@ -1,0 +1,3 @@
+# Preserve exact LF bytes in committed fixture files so SHA-256 manifest checksums
+# remain identical on both Windows and Linux checkouts.
+project/tests/fixtures/** text eol=lf

@@ -1,0 +1,49 @@
+# AIE 335 — Git Repository Data Pipeline Configuration
+# Separation of configuration from code allows changing repositories,
+# extraction windows, and request behavior without editing pipeline logic.
+
+github_api:
+  base_url: "https://api.github.com"
+  api_version: "2022-11-28"
+  user_agent: "aie335-git-exposure-pipeline/0.1"
+  per_page: 100
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 30
+  request_pause_seconds: 1.0
+  max_retries: 5
+  backoff_base_seconds: 2.0
+  max_backoff_seconds: 60.0
+  detail_per_page: 300
+  max_rate_limit_wait_seconds: 900   # longer required waits abort the run explicitly
+
+extraction:
+  # Configuration baseline:
+  #   Development defaults: 7-day initial window, 24-hour incremental overlap
+  #   Final production run: 30-day initial window, 48-hour incremental overlap
+  initial_window_days: 7
+  overlap_hours: 24
+
+storage:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  warehouse_path: "data/warehouse/git_pipeline.duckdb"
+  logs_dir: "logs"
+  raw_retention_days: 30
+  parquet_partition_by: "commit_month"
+
+repositories:
+  - owner: "fastapi"
+    name: "fastapi"
+    primary_language: "Python"
+    license: "MIT"
+    reason: "High-activity Python web framework with frequent commits, documentation updates, and configuration changes."
+  - owner: "encode"
+    name: "httpx"
+    primary_language: "Python"
+    license: "BSD-3-Clause"
+    reason: "Moderate-activity Python HTTP client library providing contrast in commit volume and file-type distribution."
+  - owner: "astral-sh"
+    name: "ruff"
+    primary_language: "Rust"
+    license: "MIT"
+    reason: "Very active Rust-based Python linter introducing multi-language file extensions and large commits."
