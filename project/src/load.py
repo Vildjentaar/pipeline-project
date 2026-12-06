@@ -99,6 +99,11 @@ def init_schema(conn: duckdb.DuckDBPyConnection, cfg: PipelineConfig) -> None:
     sql_file = cfg.project_root / STAGING_SQL_PATH
     sql = sql_file.read_text(encoding="utf-8")
     conn.execute(sql)
+    # Seamless schema evolution for existing DuckDB files created before Step 12
+    conn.execute(
+        "ALTER TABLE pipeline_state "
+        "ADD COLUMN IF NOT EXISTS last_commit_timestamp TIMESTAMPTZ"
+    )
 
 
 def get_watermarks(db_path: Path) -> dict[str, datetime]:
@@ -358,16 +363,18 @@ def _bulk_upsert(
 
 _UPSERT_STATE_SQL = """
 INSERT INTO pipeline_state (
-    repository, high_water_mark, last_window_since, last_window_until,
+    repository, high_water_mark, last_commit_timestamp,
+    last_window_since, last_window_until,
     last_run_id, last_status, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (repository) DO UPDATE SET
-    high_water_mark   = EXCLUDED.high_water_mark,
-    last_window_since = EXCLUDED.last_window_since,
-    last_window_until = EXCLUDED.last_window_until,
-    last_run_id       = EXCLUDED.last_run_id,
-    last_status       = EXCLUDED.last_status,
-    updated_at        = EXCLUDED.updated_at
+    high_water_mark       = EXCLUDED.high_water_mark,
+    last_commit_timestamp = EXCLUDED.last_commit_timestamp,
+    last_window_since     = EXCLUDED.last_window_since,
+    last_window_until     = EXCLUDED.last_window_until,
+    last_run_id           = EXCLUDED.last_run_id,
+    last_status           = EXCLUDED.last_status,
+    updated_at            = EXCLUDED.updated_at
 """
 
 
@@ -380,57 +387,98 @@ def advance_watermarks(
 ) -> None:
     """Monotonically advance per-repository high-water marks in ``pipeline_state``.
 
+    Semantics:
+    - ``high_water_mark`` tracks ``window_until`` strictly (never advancing past
+      the validated extraction window even if a commit carries minor forward
+      clock skew), so quiet/inactive repositories or overlap-only runs still
+      advance without triggering ever-growing windows or creating gaps.
+    - ``last_commit_timestamp`` records the latest observed commit timestamp
+      (including any forward-skewed timestamps) for observability.
+    - Gap prevention: non-backfill advancement requires ``window_since <=
+      existing_high_water_mark`` so an unprocessed interval is never skipped.
     - Backfill runs never modify ``pipeline_state``.
-    - Reprocessed or older runs never regress an existing ``high_water_mark``.
-    - Quiet repositories with 0 commits advance using ``window_until`` so future
-      incremental runs do not repeatedly scan the full initial window.
     """
     updated_at = now or datetime.now(timezone.utc)
     for res in repo_results:
         existing = conn.execute(
-            "SELECT high_water_mark, last_window_until FROM pipeline_state "
-            "WHERE repository = ?",
+            "SELECT high_water_mark, last_commit_timestamp, last_window_until "
+            "FROM pipeline_state WHERE repository = ?",
             [res.repository],
         ).fetchone()
         existing_hwm = _to_utc(existing[0]) if existing else None
-        existing_until = _to_utc(existing[1]) if existing else None
+        existing_commit_ts = _to_utc(existing[1]) if existing else None
 
         if backfill:
             res.high_water_mark_after = existing_hwm
             res.state_updated = False
             continue
 
-        candidate_hwm = res.max_commit_timestamp or res.window_until
+        if existing_hwm is not None and res.window_since > existing_hwm:
+            raise LoadError(
+                f"Cannot advance watermark for {res.repository} across unprocessed gap: "
+                f"existing high_water_mark={iso_z(existing_hwm)} < "
+                f"window_since={iso_z(res.window_since)}"
+            )
 
-        # Protect against regression if an older or identical run is loaded
+        candidate_hwm = res.window_until
+
+        # Monotonic guard: reprocessed or older runs never regress an existing HWM
         if existing_hwm is not None and candidate_hwm <= existing_hwm:
-            if existing_until is not None and res.window_until <= existing_until:
-                res.high_water_mark_after = existing_hwm
-                res.state_updated = False
-                continue
-            new_hwm = existing_hwm
-        else:
-            new_hwm = candidate_hwm
+            res.high_water_mark_after = existing_hwm
+            res.state_updated = False
+            continue
 
-        new_until = (
-            max(existing_until, res.window_until)
-            if existing_until is not None
-            else res.window_until
-        )
+        new_commit_ts = res.max_commit_timestamp
+        if existing_commit_ts is not None and (
+            new_commit_ts is None or existing_commit_ts > new_commit_ts
+        ):
+            new_commit_ts = existing_commit_ts
+
         conn.execute(
             _UPSERT_STATE_SQL,
             [
                 res.repository,
-                new_hwm,
+                candidate_hwm,
+                new_commit_ts,
                 res.window_since,
-                new_until,
+                candidate_hwm,
                 run_id,
                 "success",
                 updated_at,
             ],
         )
-        res.high_water_mark_after = new_hwm
+        res.high_water_mark_after = candidate_hwm
         res.state_updated = True
+
+
+def purge_run_records(db_path: Path, run_id: str) -> tuple[int, int]:
+    """Explicit recovery helper: delete staging rows tagged with ``run_id``."""
+    target_db = Path(db_path)
+    if not target_db.exists():
+        raise LoadError(f"DuckDB database does not exist: {target_db}")
+    conn = connect_db(target_db)
+    try:
+        conn.begin()
+        try:
+            files_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM stg_file_changes WHERE run_id = ?", [run_id]
+                ).fetchone()[0]
+            )
+            commits_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM stg_commits WHERE run_id = ?", [run_id]
+                ).fetchone()[0]
+            )
+            conn.execute("DELETE FROM stg_file_changes WHERE run_id = ?", [run_id])
+            conn.execute("DELETE FROM stg_commits WHERE run_id = ?", [run_id])
+            conn.commit()
+            return commits_cnt, files_cnt
+        except BaseException:
+            conn.rollback()
+            raise
+    finally:
+        conn.close()
 
 
 def load_run(
@@ -439,6 +487,7 @@ def load_run(
     db_path: Path | None = None,
     backfill: bool | None = None,
     commit_state: bool = True,
+    validate: bool = False,
     now: datetime | None = None,
 ) -> RunLoadSummary:
     """Load one complete raw run directory into DuckDB staging tables."""
@@ -523,6 +572,20 @@ def load_run(
                         max_commit_timestamp=max_ts,
                     )
                 )
+
+            if validate:
+                from src.validate import validate_connection
+
+                val_report = validate_connection(conn, cfg, target_db, run_dir=run_dir)
+                if not val_report.passed:
+                    failed_desc = ", ".join(
+                        f"{c.name}({c.target}:{c.violations})"
+                        for c in val_report.failed_checks
+                    )
+                    raise LoadError(
+                        f"Quality validation failed during transactional load "
+                        f"(rolling back): {failed_desc}"
+                    )
 
             if commit_state:
                 advance_watermarks(
@@ -621,20 +684,30 @@ def commit_run_watermarks(
 
 
 def main(argv: list[str] | None = None) -> int:
-    cfg = load_config()
     parser = argparse.ArgumentParser(
         description="Load a validated raw GitHub extraction run into DuckDB staging."
     )
+    parser.add_argument("--config", help="Optional path to settings.yaml")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--run-dir", help="Path to a raw run directory (containing manifest.json)")
     source.add_argument(
         "--latest", action="store_true", help="Load the most recent loadable raw run"
+    )
+    source.add_argument(
+        "--purge-run",
+        metavar="RUN_ID",
+        help="Explicit recovery: delete staging rows tagged with RUN_ID (e.g., 2026-12-06/run_001)",
     )
     parser.add_argument("--db", help="Optional DuckDB file path override")
     parser.add_argument(
         "--backfill",
         action="store_true",
         help="Treat as historical backfill (do not modify pipeline_state high-water marks)",
+    )
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="Run mandatory quality & privacy checks inside the load transaction and roll back on failure",
     )
     state_mode = parser.add_mutually_exclusive_group()
     state_mode.add_argument(
@@ -648,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Advance pipeline_state watermarks only (run after src.validate passes)",
     )
     args = parser.parse_args(argv)
+    cfg = load_config(args.config)
 
     logging.basicConfig(
         level=logging.INFO,
@@ -655,12 +729,21 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        db_override = Path(args.db) if args.db else None
+        if args.purge_run:
+            target_db = db_override or cfg.storage.warehouse_path
+            purged_commits, purged_files = purge_run_records(target_db, args.purge_run)
+            print(
+                f"Purged run {args.purge_run} from {target_db}: "
+                f"commits={purged_commits}, file_changes={purged_files}"
+            )
+            return 0
+
         run_dir = (
             find_latest_loadable_run(cfg.storage.raw_dir)
             if args.latest
             else Path(args.run_dir)
         )
-        db_override = Path(args.db) if args.db else None
         if args.commit_state_only:
             results = commit_run_watermarks(
                 run_dir=run_dir,
@@ -681,6 +764,7 @@ def main(argv: list[str] | None = None) -> int:
             db_path=db_override,
             backfill=True if args.backfill else None,
             commit_state=not args.no_commit_state,
+            validate=args.validate,
         )
     except (LoadError, FileNotFoundError, ValueError) as exc:
         logger.error("Load failed: %s", exc)

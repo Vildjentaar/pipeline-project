@@ -52,3 +52,19 @@ jobs:
           # 4. Verify idempotent reload + re-validation against the same temporary DB
           python -m src.load --run-dir tests/fixtures/sample_run --db "$DB_PATH" --no-commit-state
           python -m src.validate --run-dir tests/fixtures/sample_run --db "$DB_PATH"
+
+          # 5. Export cleaned monthly-partitioned Parquet and verify idempotency
+          OUT_DIR="${{ runner.temp }}/ci_processed"
+          rm -rf "$OUT_DIR"
+          python -m src.export --db "$DB_PATH" --output-dir "$OUT_DIR" --run-dir tests/fixtures/sample_run
+          python -m src.export --db "$DB_PATH" --output-dir "$OUT_DIR" --run-dir tests/fixtures/sample_run
+
+          # 6. Build analytical star schema marts from cleaned Parquet and verify idempotent rebuild
+          python -m src.transform --db "$DB_PATH" --processed-dir "$OUT_DIR"
+          python -m src.transform --db "$DB_PATH" --processed-dir "$OUT_DIR"
+
+          # 7. Execute analytical serving queries and EXPLAIN against star schema
+          python -m src.serve --db "$DB_PATH" --include-extension-detail
+
+          # 8. Run security, privacy, license, raw-permission, and retention audit
+          python -m src.security --db "$DB_PATH" --processed-dir "$OUT_DIR" --enforce-permissions --apply-retention

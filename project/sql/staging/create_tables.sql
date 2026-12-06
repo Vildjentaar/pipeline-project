@@ -39,11 +39,12 @@ CREATE TABLE IF NOT EXISTS stg_file_changes (
 );
 
 CREATE TABLE IF NOT EXISTS pipeline_state (
-    repository         VARCHAR PRIMARY KEY,
-    high_water_mark    TIMESTAMPTZ,
-    last_window_since  TIMESTAMPTZ,
-    last_window_until  TIMESTAMPTZ,
-    last_run_id        VARCHAR,
-    last_status        VARCHAR NOT NULL,
-    updated_at         TIMESTAMPTZ NOT NULL
+    repository             VARCHAR PRIMARY KEY,
+    high_water_mark        TIMESTAMPTZ,
+    last_commit_timestamp  TIMESTAMPTZ,
+    last_window_since      TIMESTAMPTZ,
+    last_window_until      TIMESTAMPTZ,
+    last_run_id            VARCHAR,
+    last_status            VARCHAR NOT NULL,
+    updated_at             TIMESTAMPTZ NOT NULL
 );

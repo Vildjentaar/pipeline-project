@@ -89,6 +89,9 @@ class RawRunWriter:
         self.until = until
         self.mode = mode
         self.started_at = now or datetime.now(timezone.utc)
+        from src.security import restrict_raw_directory
+
+        restrict_raw_directory(cfg.storage.raw_dir)
         self.run_dir = create_run_dir(cfg.storage.raw_dir, self.started_at.date())
         self.run_id = f"{self.started_at.date().isoformat()}/{self.run_dir.name}"
         self.stats: dict[str, dict[str, Any]] = {}

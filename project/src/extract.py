@@ -17,7 +17,7 @@ import json
 import logging
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -384,8 +384,14 @@ def configure_logging(cfg: PipelineConfig) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    cfg = load_config()
     parser = argparse.ArgumentParser(description="Extract commits from GitHub.")
+    parser.add_argument("--config", help="Optional path to settings.yaml")
+    parser.add_argument("--db", help="Optional DuckDB path override for reading watermarks")
+    parser.add_argument("--raw-dir", help="Optional raw directory override")
+    parser.add_argument(
+        "--run-dir-out",
+        help="Optional file path where the created run directory path will be written",
+    )
     parser.add_argument("--since", help="ISO date/time (backfill start)")
     parser.add_argument("--until", help="ISO date/time (default: now)")
     parser.add_argument("--repo", help="Limit to one 'owner/name'")
@@ -398,6 +404,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Ignore DuckDB pipeline_state watermarks and use initial_window_days",
     )
     args = parser.parse_args(argv)
+    cfg = load_config(args.config)
+    if args.raw_dir:
+        cfg = replace(cfg, storage=replace(cfg.storage, raw_dir=Path(args.raw_dir).resolve()))
 
     repos = [r for r in cfg.repositories if not args.repo or r.full_name == args.repo]
     if not repos:
@@ -411,7 +420,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.since and not args.ignore_state:
         from src.load import get_watermarks
 
-        watermarks = get_watermarks(cfg.storage.warehouse_path)
+        db_path = Path(args.db) if args.db else cfg.storage.warehouse_path
+        watermarks = get_watermarks(db_path)
 
     repo_windows = {
         r.full_name: resolve_repo_window(
@@ -467,6 +477,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  error: {r.error}")
     print(f"Log: {log_path}")
     if writer is not None and manifest is not None:
+        if args.run_dir_out:
+            from src.raw_storage import write_atomic
+
+            write_atomic(
+                Path(args.run_dir_out),
+                str(writer.run_dir.resolve()).encode("utf-8"),
+            )
         print(f"Run: {manifest['run_id']} status={manifest['status']}")
         print(f"Manifest: {writer.manifest_path}")
         return 0 if manifest["status"] == "success" else 1

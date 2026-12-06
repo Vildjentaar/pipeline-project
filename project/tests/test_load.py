@@ -9,9 +9,11 @@ import pytest
 from src.extract import extract_repository, iso_z, resolve_repo_window
 from src.load import (
     LoadError,
+    connect_db,
     extract_file_extension,
     get_watermarks,
     load_run,
+    purge_run_records,
 )
 from src.raw_storage import RawRunWriter
 from tests.helpers import client_for, link, make_response, pause_free_cfg
@@ -189,10 +191,22 @@ def test_initial_load_populates_staging_and_watermarks(cfg):
     finally:
         conn.close()
 
-    # Watermarks: repo_a uses max commit ts; quiet repo_b advances to window_until
+    # Watermarks advance to contiguous window_until; last_commit_timestamp records latest commit
     watermarks = get_watermarks(cfg.storage.warehouse_path)
-    assert watermarks["fastapi/fastapi"] == datetime(2026, 12, 5, 9, 30, tzinfo=timezone.utc)
+    assert watermarks["fastapi/fastapi"] == until
     assert watermarks["encode/httpx"] == until
+
+    conn = connect_db(cfg.storage.warehouse_path, read_only=True)
+    try:
+        commit_ts_map = dict(
+            conn.execute(
+                "SELECT repository, last_commit_timestamp FROM pipeline_state"
+            ).fetchall()
+        )
+        assert commit_ts_map["fastapi/fastapi"] == datetime(2026, 12, 5, 9, 30, tzinfo=timezone.utc)
+        assert commit_ts_map["encode/httpx"] is None
+    finally:
+        conn.close()
 
 
 def test_idempotency_reprocessing_creates_no_duplicates(cfg):
@@ -294,7 +308,7 @@ def test_incremental_overlap_load_inserts_only_new_and_advances_watermark(cfg):
     assert summary_2.total_stg_file_changes == 4
 
     new_wm = get_watermarks(cfg.storage.warehouse_path)
-    assert new_wm[repo_a.full_name] == datetime(2026, 12, 6, 8, 15, tzinfo=timezone.utc)
+    assert new_wm[repo_a.full_name] == until_2
 
 
 def test_backfill_loads_historical_without_corrupting_state(cfg):
@@ -383,3 +397,232 @@ def test_no_commit_state_defers_watermark_advancement(cfg):
     assert summary.total_stg_commits == 2
     assert summary.state_committed is False
     assert get_watermarks(cfg.storage.warehouse_path) == {}
+
+
+def test_quiet_repo_with_only_overlap_commits_advances_to_window_until(cfg):
+    run_dir_1, _, until_1 = _sample_initial_run(cfg)
+    load_run(run_dir_1, cfg)
+    repo_a = cfg.repositories[0]
+
+    # Day 2 run sees only sha2 (from 24h overlap), no new commits
+    since_2 = until_1 - timedelta(hours=cfg.extraction.overlap_hours)
+    until_2 = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+    sha2 = "b" * 40
+    ts2 = "2026-12-05T09:30:00Z"
+    run_dir_2 = _create_raw_run(
+        cfg,
+        [
+            (
+                repo_a,
+                [
+                    make_response(body={"default_branch": "master", "language": "Python"}),
+                    make_response(body=[{"sha": sha2}]),
+                    make_response(
+                        body=_commit_detail_body(
+                            sha2,
+                            ts2,
+                            files=[
+                                {
+                                    "filename": "Dockerfile",
+                                    "status": "modified",
+                                    "additions": 1,
+                                    "deletions": 1,
+                                    "changes": 2,
+                                    "patch": "@@ -1 +1 @@\n-a\n+b",
+                                }
+                            ],
+                            stats={"additions": 1, "deletions": 1, "total": 2},
+                        )
+                    ),
+                ],
+            )
+        ],
+        since_2,
+        until_2,
+        mode="incremental",
+    )
+
+    load_run(run_dir_2, cfg)
+    assert get_watermarks(cfg.storage.warehouse_path)[repo_a.full_name] == until_2
+
+
+def test_advance_watermarks_rejects_unprocessed_gap(cfg):
+    run_dir_1, _, until_1 = _sample_initial_run(cfg)
+    load_run(run_dir_1, cfg)
+    hwm_before = get_watermarks(cfg.storage.warehouse_path)
+
+    # Non-backfill run starting strictly AFTER existing HWM skips an interval -> must fail
+    repo_a = cfg.repositories[0]
+    gap_since = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+    gap_until = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+    gap_run = _create_raw_run(
+        cfg,
+        [
+            (
+                repo_a,
+                [
+                    make_response(body={"default_branch": "master", "language": "Python"}),
+                    make_response(body=[]),
+                ],
+            )
+        ],
+        gap_since,
+        gap_until,
+        mode="incremental",
+    )
+    with pytest.raises(LoadError, match="unprocessed gap"):
+        load_run(gap_run, cfg)
+    assert get_watermarks(cfg.storage.warehouse_path) == hwm_before
+
+
+def test_transactional_load_validate_rolls_back_invalid_rows_and_recovers(cfg):
+    run_dir_1, _, until_1 = _sample_initial_run(cfg)
+    load_run(run_dir_1, cfg, validate=True)
+    repo_a = cfg.repositories[0]
+
+    # Run 2 introduces a brand-new commit SHA with invalid additions=-5
+    since_2 = until_1 - timedelta(hours=cfg.extraction.overlap_hours)
+    until_2 = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+    bad_sha = "f" * 40
+    corrupt_run = _create_raw_run(
+        cfg,
+        [
+            (
+                repo_a,
+                [
+                    make_response(body={"default_branch": "master", "language": "Python"}),
+                    make_response(body=[{"sha": bad_sha}]),
+                    make_response(
+                        body=_commit_detail_body(
+                            bad_sha,
+                            "2026-12-06T08:00:00Z",
+                            files=[
+                                {
+                                    "filename": "fastapi/broken.py",
+                                    "status": "added",
+                                    "additions": -5,
+                                    "deletions": 0,
+                                    "changes": 5,
+                                    "patch": "@@ -0,0 +1 @@\n+x",
+                                }
+                            ],
+                            stats={"additions": 5, "deletions": 0, "total": 5},
+                        )
+                    ),
+                ],
+            )
+        ],
+        since_2,
+        until_2,
+        mode="incremental",
+    )
+
+    with pytest.raises(LoadError, match="rolling back"):
+        load_run(corrupt_run, cfg, commit_state=False, validate=True)
+
+    # Confirm zero dirty rows persisted and watermark did not advance
+    conn = connect_db(cfg.storage.warehouse_path, read_only=True)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM stg_commits").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM stg_commits WHERE commit_sha = ?", [bad_sha]).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM stg_file_changes WHERE commit_sha = ?", [bad_sha]).fetchone()[0] == 0
+    finally:
+        conn.close()
+    assert get_watermarks(cfg.storage.warehouse_path)[repo_a.full_name] == until_1
+
+    # Explicit purge helper also cleans a manually loaded unvalidated run
+    load_run(corrupt_run, cfg, commit_state=False, validate=False)
+    purged_c, purged_f = purge_run_records(cfg.storage.warehouse_path, f"{until_2.date().isoformat()}/run_001")
+    assert (purged_c, purged_f) == (1, 1)
+
+    # Subsequent valid run recovers cleanly without manual DB surgery
+    valid_run = _create_raw_run(
+        cfg,
+        [
+            (
+                repo_a,
+                [
+                    make_response(body={"default_branch": "master", "language": "Python"}),
+                    make_response(body=[{"sha": bad_sha}]),
+                    make_response(
+                        body=_commit_detail_body(
+                            bad_sha,
+                            "2026-12-06T08:00:00Z",
+                            files=[
+                                {
+                                    "filename": "fastapi/fixed.py",
+                                    "status": "added",
+                                    "additions": 5,
+                                    "deletions": 0,
+                                    "changes": 5,
+                                    "patch": "@@ -0,0 +1 @@\n+x",
+                                }
+                            ],
+                            stats={"additions": 5, "deletions": 0, "total": 5},
+                        )
+                    ),
+                ],
+            )
+        ],
+        since_2,
+        until_2,
+        now=datetime(2026, 12, 6, 12, 5, tzinfo=timezone.utc),
+        mode="incremental",
+    )
+    summary = load_run(valid_run, cfg, validate=True)
+    assert summary.total_stg_commits == 3
+    assert get_watermarks(cfg.storage.warehouse_path)[repo_a.full_name] == until_2
+
+
+def test_clock_skewed_commit_does_not_push_watermark_past_window_until(cfg):
+    repo_a = cfg.repositories[0]
+    since = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    until = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    skewed_sha = "e" * 40
+    skewed_ts = datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc)
+
+    run_dir = _create_raw_run(
+        cfg,
+        [
+            (
+                repo_a,
+                [
+                    make_response(body={"default_branch": "master", "language": "Python"}),
+                    make_response(body=[{"sha": skewed_sha}]),
+                    make_response(
+                        body=_commit_detail_body(
+                            skewed_sha,
+                            iso_z(skewed_ts),
+                            files=[
+                                {
+                                    "filename": "fastapi/skew.py",
+                                    "status": "added",
+                                    "additions": 2,
+                                    "deletions": 0,
+                                    "changes": 2,
+                                    "patch": "@@ -0,0 +1,2 @@\n+x",
+                                }
+                            ],
+                            stats={"additions": 2, "deletions": 0, "total": 2},
+                        )
+                    ),
+                ],
+            )
+        ],
+        since,
+        until,
+        mode="incremental",
+    )
+
+    load_run(run_dir, cfg, validate=True)
+    assert get_watermarks(cfg.storage.warehouse_path)[repo_a.full_name] == until
+
+    conn = connect_db(cfg.storage.warehouse_path, read_only=True)
+    try:
+        lct = conn.execute(
+            "SELECT last_commit_timestamp FROM pipeline_state WHERE repository = ?",
+            [repo_a.full_name],
+        ).fetchone()[0]
+        assert lct == skewed_ts
+    finally:
+        conn.close()

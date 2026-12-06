@@ -17,11 +17,10 @@ github_api:
   max_rate_limit_wait_seconds: 900   # longer required waits abort the run explicitly
 
 extraction:
-  # Configuration baseline:
-  #   Development defaults: 7-day initial window, 24-hour incremental overlap
-  #   Final production run: 30-day initial window, 48-hour incremental overlap
-  initial_window_days: 7
-  overlap_hours: 24
+  # Final baseline (30-day initial historical window, 48-hour incremental overlap).
+  # May be lowered (e.g., 7 days / 24 hours) during rapid local development.
+  initial_window_days: 30
+  overlap_hours: 48
 
 storage:
   raw_dir: "data/raw"

@@ -257,7 +257,7 @@ def test_failed_quality_gate_does_not_advance_watermark(loaded_env):
     cfg, _ = loaded_env
     repo = cfg.repositories[0]
     hwm_before = get_watermarks(cfg.storage.warehouse_path)
-    assert hwm_before[repo.full_name] == datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc)
+    assert hwm_before[repo.full_name] == datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
 
     # Create a newer run with a Dec 5 commit
     since_2 = datetime(2026, 12, 4, 0, 0, tzinfo=timezone.utc)
@@ -327,7 +327,7 @@ def test_failed_quality_gate_does_not_advance_watermark(loaded_env):
     )
     commit_run_watermarks(writer.run_dir, cfg)
     hwm_after = get_watermarks(cfg.storage.warehouse_path)
-    assert hwm_after[repo.full_name] == datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    assert hwm_after[repo.full_name] == until_2
 
 
 def test_committed_fixture_end_to_end_load_validate_commit(tmp_path):
@@ -343,6 +343,7 @@ def test_committed_fixture_end_to_end_load_validate_commit(tmp_path):
 
     wms = get_watermarks(db_path)
     assert set(wms.keys()) == {"fastapi/fastapi", "encode/httpx", "astral-sh/ruff"}
-    assert wms["fastapi/fastapi"] == datetime(2026, 12, 5, 9, 30, tzinfo=timezone.utc)
-    assert wms["encode/httpx"] == datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
-    assert wms["astral-sh/ruff"] == datetime(2026, 12, 4, 18, 45, tzinfo=timezone.utc)
+    expected_until = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    assert wms["fastapi/fastapi"] == expected_until
+    assert wms["encode/httpx"] == expected_until
+    assert wms["astral-sh/ruff"] == expected_until

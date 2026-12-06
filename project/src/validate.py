@@ -315,6 +315,33 @@ def _run_raw_reconciliation_and_patch_checks(
     return run_id, checks
 
 
+def validate_connection(
+    conn: duckdb.DuckDBPyConnection,
+    cfg: PipelineConfig,
+    db_path: Path,
+    run_dir: Path | None = None,
+) -> ValidationReport:
+    """Run all automated SQL and Python quality checks on an open DuckDB connection."""
+    checks: list[CheckResult] = []
+    checks.extend(_run_sql_checks(conn, cfg))
+    checks.extend(
+        _run_schema_privacy_checks(conn, ("stg_commits", "stg_file_changes"))
+    )
+
+    run_id: str | None = None
+    if run_dir is not None:
+        run_id, raw_checks = _run_raw_reconciliation_and_patch_checks(
+            conn, Path(run_dir).resolve()
+        )
+        checks.extend(raw_checks)
+
+    return ValidationReport(
+        db_path=db_path,
+        run_id=run_id,
+        checks=tuple(checks),
+    )
+
+
 def validate_database(
     cfg: PipelineConfig,
     db_path: Path | None = None,
@@ -327,33 +354,16 @@ def validate_database(
 
     conn = connect_db(target_db, read_only=True)
     try:
-        checks: list[CheckResult] = []
-        checks.extend(_run_sql_checks(conn, cfg))
-        checks.extend(
-            _run_schema_privacy_checks(conn, ("stg_commits", "stg_file_changes"))
-        )
-
-        run_id: str | None = None
-        if run_dir is not None:
-            run_id, raw_checks = _run_raw_reconciliation_and_patch_checks(
-                conn, Path(run_dir).resolve()
-            )
-            checks.extend(raw_checks)
-
-        return ValidationReport(
-            db_path=target_db,
-            run_id=run_id,
-            checks=tuple(checks),
-        )
+        return validate_connection(conn, cfg, target_db, run_dir=run_dir)
     finally:
         conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:
-    cfg = load_config()
     parser = argparse.ArgumentParser(
         description="Run automated data quality checks against DuckDB staging tables."
     )
+    parser.add_argument("--config", help="Optional path to settings.yaml")
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
         "--run-dir",
@@ -366,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--db", help="Optional DuckDB file path override")
     args = parser.parse_args(argv)
+    cfg = load_config(args.config)
 
     logging.basicConfig(
         level=logging.INFO,
